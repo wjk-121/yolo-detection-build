@@ -1,0 +1,47 @@
+# ============================================================
+# YOLO 智能检测平台 · 打包构建仓库忽略清单
+# 仓库根目录 = build/（只纳管打包脚本、配置模板、品牌素材）
+# 业务源码在同级 yolo-detection-console/，是另一个独立仓库，不在这里。
+# ============================================================
+
+# ---------- 构建产物（体积 GB 级，绝对不能进仓库）----------
+# dist/ 里有两个大东西：
+#   1) YOLO-Detection-Setup.exe  约 3.37GB 的成品安装包
+#   2) YOLO-Detection/           约 6.5GB 的母版（含整套便携 Python + MySQL + torch）
+# 这些都能用 build_portable.py 重新生成，存进 Git 后即使删除也会永久占用历史空间，
+# 所以整个目录挡掉，只留脚本，不留产物。
+dist/
+
+# ---------- 第三方工具二进制（可重新下载，不进仓库）----------
+# tools/ 下这几个是打包要用的外部工具，体积大且是官方原版：
+#   innosetup-6.7.4.exe（10.6MB）Inno Setup 安装包
+#   mysql-8.0.29-winx64.zip（224MB）便携 MySQL
+#   7za.exe / 7za920.zip           7-Zip 命令行工具
+# 它们不是我们写的代码，丢了重新下载即可，没必要版本管理。
+tools/*.exe
+tools/*.zip
+
+# ---------- JS 依赖目录（可 npm install 恢复）----------
+# tools/js/ 下只保留我们自己写的 obfuscate.js 和 package*.json，
+# node_modules 是 npm 装的第三方依赖，坚决不进仓库。
+tools/js/node_modules/
+
+# ---------- Python 运行产物 ----------
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+
+# ---------- 构建/运行期生成的状态文件 ----------
+# version.json 由 build_portable.py 的 write_version_info() 每次构建自动生成，
+# 内容就是源码 VERSION + 命令行 --version，属于生成物，不入库。
+# 说明：assets/version.json 是随包素材的落盘副本，同样每次构建重写，忽略即可。
+assets/version.json
+
+# ---------- 编辑器与系统临时文件 ----------
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.log
+*.tmp

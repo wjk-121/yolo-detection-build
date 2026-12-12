@@ -1,0 +1,9 @@
+{
+  "name": "yolo-frontend-protect-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "构建期前端代码保护工具（不进客户安装包）",
+  "dependencies": {
+    "javascript-obfuscator": "5.10.1"
+  }
+}
