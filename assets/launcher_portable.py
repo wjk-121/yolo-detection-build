@@ -850,12 +850,12 @@ def main():
         do_stop(data, os.path.join(data, "instance.json"))
         return 0
 
-    # 版本号在欢迎区就亮出来：系统版本（业务）+ 安装包版本（发版迭代号）。
-    # 两者分开显示——前者前端自检用，后者对应 Setup.exe 的版本，都是有用信息。
+    # 版本号在欢迎区就亮出来：系统内核号（前端自检用）+ 安装包版本（客户升级看的号）。
+    # 两套号各管各的、容易看混，所以每个都带一句人话注解说明它是干嘛的。
     ver = load_version_info()
     ui.welcome("通用智能检测平台  ·  便携版启动器", [
-        ui.meta("系统版本", ver["system_version"], "（前端 / 后端 同一版本）"),
-        ui.meta("安装包版本", ver["installer_version"]),
+        ui.meta("系统内核号", ver["system_version"], "（前端自检用，不是发版号）"),
+        ui.meta("安装包版本", ver["installer_version"], "（客户升级看这个号）"),
         ui.meta("程序目录", ROOT),
         ui.meta("工作模式", "免环境部署"),
         ui.meta("数据库", "便携 MySQL 独立实例（3307+）"),
@@ -974,7 +974,7 @@ def main():
                 "http://%s:%d/" % (lan_ip, web_port) if lan_ip else "未检测到局域网 IP",
                 # 此时 app.py 已完成 init_db() / init_admin()，users 表和 admin 行都在
                 [("管理员手机号", apply_admin_phone(cfg, db_port, db_password)),
-                 ("系统版本", ver["system_version"]),
+                 ("系统内核号", ver["system_version"]),
                  ("安装包版本", ver["installer_version"]),
                  ("结束方式", "Ctrl+C")],
             )

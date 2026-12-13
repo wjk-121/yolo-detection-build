@@ -1883,15 +1883,97 @@ def write_version_info(version):
 
 
 def check_version_consistency(src):
-    """出包前校验「版本号四处一致」：调用同目录的 bump_version.py --check。
-    版本真源是 <src>/VERSION，四处（后端常量/前端变量/JS查询串/侧栏）必须与它一致，
-    否则前端版本自检会让页面每 5 秒无限硬刷新。校验不过直接抛异常中断构建。"""
+    """出包前校验「版本号五处一致」：调用同目录的 bump_version.py --check。
+    版本真源是 <src>/VERSION，五处（后端常量/前端变量/JS查询串/侧栏 data-ver/侧栏文字）
+    必须与它一致，否则前端版本自检会让页面每 5 秒无限硬刷新。校验不过直接抛异常中断构建。
+    注意：这道只查「五处是否等于真源」，防不住「改了前端却忘记升真源」——那个由
+    check_frontend_bump_freshness() 负责。"""
     checker = os.path.join(BUILD_DIR, "bump_version.py")
     r = run([sys.executable, checker, "--check", "--src", src], check=False)
     if r.returncode != 0:
-        raise RuntimeError("版本号一致性校验失败：VERSION 真源与四处不同步，"
+        raise RuntimeError("版本号一致性校验失败：VERSION 真源与五处不同步，"
                            "请先运行 python bump_version.py --apply --src <源码根> 同步后再出包")
-    log("[版本校验] 通过：VERSION 真源与四处版本号一致")
+    log("[版本校验] 通过：VERSION 真源与五处版本号一致")
+
+
+def check_frontend_bump_freshness(src):
+    """出包前第二道版本校验：拦住「改了前端却忘记 bump 版本号」。
+
+    为什么需要这道：check_version_consistency() 只查五处是否等于 VERSION 真源，
+    如果开发者改了 JS/CSS/HTML 却没升 VERSION，五处仍全部等于旧真源，那道校验会放行，
+    客户机上就可能出现「代码是新的、版本戳是旧的」——浏览器拿旧缓存、排查也对不上号。
+
+    判定办法（大白话）：
+      1. VERSION 号前 8 位是日期，比如 20261213a2 → 日期 2026-12-13；
+      2. 用 git 查三个前端文件最后一次提交的日期，取其中最晚的；
+      3. 前端最后改动日期 > VERSION 里的日期 → 说明改了前端没升号 → 拒绝打包。
+
+    为什么只查 git 提交日期、不查文件修改时间(mtime)：
+      打包脚本自己会往母版写文件、bump 脚本也会改前端文件，mtime 会被这些操作污染，
+      误报「忘 bump」。git 提交日期只反映开发者真正 commit 的代码，稳定可靠。
+
+    降级处理（不让校验本身把打包搞崩）：
+      · 源码根不是 git 仓库 → 只警告跳过；
+      · VERSION 号不是「8 位日期开头」→ 只警告跳过（老号/自定义号没法比）；
+      · git 命令失败或读不到日期 → 只警告跳过。
+    """
+    # 前端三个文件：改了任意一个都需要让客户浏览器刷新，所以都纳入检查。
+    frontend_files = ["js/app.js", "css/style.css", "index.html"]
+
+    # 1) 读 VERSION 真源，取前 8 位当日期
+    version_file = os.path.join(src, "VERSION")
+    try:
+        with open(version_file, "r", encoding="utf-8-sig") as f:
+            raw = f.read().strip()
+    except OSError as e:
+        log("[bump 新鲜度] 警告：读不到 VERSION 真源（%s），跳过前端新鲜度检查" % e)
+        return
+    m = re.match(r"^(\d{8})", raw)
+    if not m:
+        log("[bump 新鲜度] 警告：VERSION 号 %r 不是「8 位日期开头」，没法比对日期，跳过"
+            % raw)
+        return
+    version_day = m.group(1)
+
+    # 2) 确认是 git 仓库，否则跳过（用 git rev-parse 探测，不写死 .git 目录存在就算）
+    probe = subprocess.run(["git", "-C", src, "rev-parse", "--is-inside-work-tree"],
+                           capture_output=True, text=True)
+    if probe.returncode != 0 or probe.stdout.strip() != "true":
+        log("[bump 新鲜度] 警告：源码根不是 git 仓库，没法查前端提交日期，跳过")
+        return
+
+    # 3) 逐个文件查最后提交日期，取最晚的那个
+    latest_day = ""
+    latest_name = ""
+    for rel in frontend_files:
+        full = os.path.join(src, rel)
+        if not os.path.isfile(full):
+            continue
+        r = subprocess.run(
+            ["git", "-C", src, "log", "-1", "--format=%ad", "--date=format:%Y%m%d", "--", rel],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            log("[bump 新鲜度] 警告：查 %s 的提交日期失败，跳过该文件" % rel)
+            continue
+        day = r.stdout.strip()
+        if re.match(r"^\d{8}$", day) and day > latest_day:
+            latest_day, latest_name = day, rel
+
+    if not latest_day:
+        log("[bump 新鲜度] 警告：没查到任何前端文件的提交日期，跳过")
+        return
+
+    # 4) 前端改动比版本戳还新 → 拦
+    if latest_day > version_day:
+        raise RuntimeError(
+            "前端代码比版本号还新，疑似改了前端忘了 bump！\n"
+            "  VERSION 真源日期：%s（号 %s）\n"
+            "  前端最新提交日期：%s（文件 %s）\n"
+            "  处理办法：先跑 python bump_version.py --set 新号 --src <源码根>，再重新打包。"
+            % (version_day, raw, latest_day, latest_name)
+        )
+    log("[bump 新鲜度] 通过：前端最新提交 %s ≤ 版本号日期 %s" % (latest_day, version_day))
 
 
 def main():
@@ -1920,10 +2002,11 @@ def main():
     PROTECT_MODE = args.protect
     log("源码目录（主项目）：%s" % PROJECT_DIR)
     try:
-        # 版本号真源一致性：出包相关步骤（stage/installer/all）前必查，不一致直接中断，
-        # 避免客户机上前端版本对不上后端导致页面无限刷新。tools/verify 不碰版本号，跳过。
+        # 版本号两道校验：出包相关步骤（stage/installer/update/all）前必查，tools/verify 跳过。
+        # 第一道查五处是否等于真源；第二道查前端是否比版本戳还新（改前端忘 bump）。
         if args.step in ("stage", "installer", "update", "all"):
             check_version_consistency(PROJECT_DIR)
+            check_frontend_bump_freshness(PROJECT_DIR)
         if args.step in ("tools", "all"):
             step_tools(include_inno=not args.skip_inno_download)
         if args.step in ("stage", "all"):

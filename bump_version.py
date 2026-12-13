@@ -1,24 +1,27 @@
 # -*- coding: utf-8 -*-
 """
-版本号统一管理脚本 —— 「一个地方定义，四处自动同步」
+版本号统一管理脚本 —— 「一个地方定义，五处自动同步」
 ================================================================================
 【为什么要有这个脚本】
-系统里有 4 处写着同一个版本号（现在是 20261124a5）：
+系统里有 5 处写着同一个版本号（现在是 20261213a1），分布在 3 个文件：
   1. backend/app.py     的 APP_VERSION —— 后端吐给前端比对用
   2. js/app.js          的 APP_VERSION —— 前端自己写死的号
-  3. index.html 第 2408 行 js/app.js?v=... —— 破浏览器缓存的查询串
-  4. index.html 第 353 行 侧栏版本号（data-ver 属性 + 显示文字）
-以前改版本要手工改这 4 处，漏一处就会出问题：后端说新版本、前端还是旧号 →
+  3. index.html 里 js/app.js?v=... —— 破浏览器缓存的查询串
+  4. index.html 侧栏 #side-version 的 data-ver 属性
+  5. index.html 侧栏 #side-version 的显示文字（JS 会用 APP_VERSION 重新渲染）
+注意：CSS 不带 ?v= 版本戳（index.html 里是裸引用），靠后端 no-cache 回源，
+      不在这五处里；js/data.js 的 ?v= 是更早的固定戳，也不要动。
+以前改版本要手工改这 5 处，漏一处就会出问题：后端说新版本、前端还是旧号 →
 页面每 5 秒自动硬刷新一次，永远停不下来（版本自检机制，见 app.js 的 _dlVersionCheck）。
 
 现在的规矩：唯一真源是 <源码根>/VERSION 这个文件，里面就一行版本号。
-要发新版，只改这一个文件，然后跑本脚本把号同步到那 4 处；打包前也会自动
-校验 4 处是否一致，不一致直接拦下来不许出包。
+要发新版，只改这一个文件，然后跑本脚本把号同步到那 5 处；打包前也会自动
+校验 5 处是否一致，不一致直接拦下来不许出包。
 
 【怎么用】
-  python bump_version.py --check                 只检查 4 处是否和 VERSION 一致（不改文件）
-  python bump_version.py --apply                 把 VERSION 的值写进 4 处
-  python bump_version.py --set 20261211a1        一步到位：改 VERSION + 同步 4 处
+  python bump_version.py --check                 只检查 5 处是否和 VERSION 一致（不改文件）
+  python bump_version.py --apply                 把 VERSION 的值写进 5 处
+  python bump_version.py --set 20261213a1        一步到位：改 VERSION + 同步 5 处
   python bump_version.py --check --src <路径>     指定源码根目录（默认取同级 yolo-detection-console）
 
 【注意】
@@ -40,7 +43,7 @@ DEFAULT_SRC = os.path.normpath(os.path.join(BUILD_DIR, "..", "yolo-detection-con
 VERSION_FILE = "VERSION"
 
 # -----------------------------------------------------------------------------
-# 4 处版本号的定位规则（区块说明）
+# 5 处版本号的定位规则（区块说明）
 # 每一处用「正则」精确锁定，正则里用一个捕获组 (?P<v>...) 套住「版本号本身」，
 # 替换时只换这个捕获组的内容、其他字符（前缀后缀）原样保留。
 #   file  : 相对源码根的文件路径
@@ -115,7 +118,7 @@ def _write_text(path, text):
 
 
 def check(src, verbose=True):
-    """校验 4 处版本号是否都和 VERSION 一致。
+    """校验 5 处版本号是否都和 VERSION 一致。
     返回 (是否全部一致: bool, 问题列表: list[str])。
     只检查不改文件；任何一处对不上、找不到、或匹配到多处，都算不一致。"""
     expected = read_version_file(src)
@@ -147,7 +150,7 @@ def check(src, verbose=True):
 
 
 def apply(src, version=None, verbose=True):
-    """把 VERSION（或传入的 version）写进那 4 处。
+    """把 VERSION（或传入的 version）写进那 5 处。
     每处必须恰好匹配 1 次才替换，否则报错。返回实际改动处数。"""
     target = (version or read_version_file(src)).strip()
     changed = 0
@@ -175,13 +178,13 @@ def apply(src, version=None, verbose=True):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="版本号统一管理：一个真源，四处同步")
+    ap = argparse.ArgumentParser(description="版本号统一管理：一个真源，五处同步")
     ap.add_argument("--src", default=DEFAULT_SRC, help="源码根目录（默认同级 yolo-detection-console）")
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--check", action="store_true", help="只校验 4 处是否一致，不改文件")
-    g.add_argument("--apply", action="store_true", help="把 VERSION 的值写进 4 处")
+    g.add_argument("--check", action="store_true", help="只校验 5 处是否一致，不改文件")
+    g.add_argument("--apply", action="store_true", help="把 VERSION 的值写进 5 处")
     g.add_argument("--set", dest="set_version", metavar="VER",
-                   help="一步到位：先改 VERSION，再同步 4 处（例：20261211a1）")
+                   help="一步到位：先改 VERSION，再同步 5 处（例：20261213a1）")
     args = ap.parse_args()
 
     src = os.path.abspath(args.src)
