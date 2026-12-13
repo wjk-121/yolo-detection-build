@@ -2,8 +2,8 @@
 [Setup]
 AppId={{9E4C7A21-5B8D-4E36-A1F0-7D2C6B9E4F15}
 AppName=YOLO 智能检测平台 · 增量更新
-AppVersion=1.0.14
-AppVerName=YOLO 智能检测平台 增量更新 1.0.14
+AppVersion=1.0.15
+AppVerName=YOLO 智能检测平台 增量更新 1.0.15
 ; 自动跟随已装全量包的目录（读注册表 InstallLocation），读不到才退回默认路径
 DefaultDirName={code:GetInstallDir}
 DisableDirPage=yes
@@ -22,7 +22,7 @@ UpdateUninstallLogAppName=no
 ; 复用全量包品牌图标（母版里有）
 SetupIconFile=D:\YOLO智能检测系统\build\dist\YOLO-Detection\setup.ico
 WizardImageFile=D:\YOLO智能检测系统\build\dist\YOLO-Detection\wizard.bmp
-VersionInfoVersion=1.0.14
+VersionInfoVersion=1.0.15
 
 [Languages]
 Name: "default"; MessagesFile: "compiler:Default.isl"
@@ -38,33 +38,7 @@ ClickFinish=点击「完成」退出安装程序
 ; 下面这段由 update_manifest 按「本次相对上次全量包改了哪些文件」动态生成，
 ; 可能是 0 行（没改动）、几行、或全部文件（首次无基线时全打）。
 ; 覆盖的文件取自母版的编译/混淆成品，形态与客户机上跑的一致。
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\index.html"; DestDir: "{app}\app"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\js\app.js"; DestDir: "{app}\app\js"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\js\data.js"; DestDir: "{app}\app\js"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\css\style.css"; DestDir: "{app}\app\css"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\assets\img\detect-preview.jpg"; DestDir: "{app}\app\assets\img"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\assets\lib\echarts.min.js"; DestDir: "{app}\app\assets\lib"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\console_ui.py"; DestDir: "{app}\app"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\app.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\config.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\db.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\detector.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\trainer.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\action_group.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\arm_controller.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\sorter.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\entry.pyc"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\db_export.pyc"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\db_reset.pyc"; DestDir: "{app}\app\backend"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\启动.bat"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\停止.bat"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\launcher_portable.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\version.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\bootstrap_defaults.py"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\uninstall_cleanup.py"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\navicat_setup.py"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\YOLO.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; 更新助手用 dontcopy 只解压到 {tmp}，不残留到安装目录（PrepareToInstall 阶段就能用）。
 ; 它是固定通道、每次都随包，不参与上面的改动扫描。
 Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\update_helper.py"; Flags: dontcopy

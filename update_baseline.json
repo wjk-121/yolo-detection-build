@@ -1,6 +1,6 @@
 {
-  "frozen_at": "2026-12-12 20:59:19",
-  "version": "1.0.14",
+  "frozen_at": "2026-12-12 23:51:12",
+  "version": "1.0.15",
   "note": "基线锚定最近一次全量包；增量包与本快照比对，不依赖 git/时间戳。",
   "fingerprints": {
     "app/index.html": "5deb877434ad4a1a2a86b5f7d7630ab47078c596950382e9cb1502d17d682fda",
@@ -24,7 +24,7 @@
     "启动.bat": "ac68a79d24b370f766c300e29eb50e7c09fc496ccd97d5f6b2a87e1f59531241",
     "停止.bat": "5adc8dad4095253d3510d9863de3b4e87d0bd85b1e6a756eb49e59fc4ee2b1e2",
     "launcher_portable.py": "bafc9982f7346d69e26293bf43cc5544f6608fa511cab0555bbc27bad0922576",
-    "version.json": "f79c957bb73edf8ca681440743eb8a10a85a1831d9f341094344dfcca77ce610",
+    "version.json": "351294f40603817b0e6e8bb4e20ccf99d86cdf6c5c3a440914b603b922aa5dd0",
     "bootstrap_defaults.py": "aa911a8be47a40a234b44f12974ccc67682db2680a9460ba3fb8f5cae9badde6",
     "uninstall_cleanup.py": "bd0044adc97529310b65f6d13e11e6e39353be5a953ab8360d217255c21b9f57",
     "navicat_setup.py": "0da0c54babc859f9d971bb9d63920d271f59e79684ed24835b0b55b83d30f303",

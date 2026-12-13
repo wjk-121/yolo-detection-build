@@ -2,8 +2,8 @@
 [Setup]
 AppId={{B6F2A1D4-9C3E-4F81-A5D7-2E0C8B41F6A3}
 AppName=YOLO 智能检测平台
-AppVersion=1.0.14
-AppVerName=YOLO 智能检测平台 1.0.14
+AppVersion=1.0.15
+AppVerName=YOLO 智能检测平台 1.0.15
 DefaultDirName={sd}\YOLO-Detection
 DefaultGroupName=YOLO 智能检测平台
 DisableProgramGroupPage=yes
@@ -16,7 +16,7 @@ PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 UninstallDisplayName=YOLO 智能检测平台
-VersionInfoVersion=1.0.14
+VersionInfoVersion=1.0.15
 ; 安装包 exe 用专属图标（蓝底 + 白色安装箭头），与安装后的启动/桌面图标
 ; （YOLO.ico：深蓝灰 + 金框 + YOLO 字标）一眼可分，避免用户点错。
 ; setup.ico 只作编译期资源，[Files] 不打包它，客户机上不会出现这个文件。
