@@ -25,7 +25,7 @@ WizardImageFile=D:\YOLO智能检测系统\build\dist\YOLO-Detection\wizard.bmp
 VersionInfoVersion=1.0.15
 
 [Languages]
-Name: "default"; MessagesFile: "compiler:Default.isl"
+Name: "default"; MessagesFile: "D:\YOLO智能检测系统\build\assets\ChineseSimplified.isl"
 
 ; 完成页文案：不自动重启，改成明确提示用户手动启动。
 ; 覆盖语言包默认文案（Default.isl 是英文，这里统一成中文提示）。
@@ -38,6 +38,11 @@ ClickFinish=点击「完成」退出安装程序
 ; 下面这段由 update_manifest 按「本次相对上次全量包改了哪些文件」动态生成，
 ; 可能是 0 行（没改动）、几行、或全部文件（首次无基线时全打）。
 ; 覆盖的文件取自母版的编译/混淆成品，形态与客户机上跑的一致。
+Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\index.html"; DestDir: "{app}\app"; Flags: ignoreversion
+Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\js\app.js"; DestDir: "{app}\app\js"; Flags: ignoreversion
+Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\app.cp312-win_amd64.pyd"; DestDir: "{app}\app\backend"; Flags: ignoreversion
+Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\app\backend\entry.pyc"; DestDir: "{app}\app\backend"; Flags: ignoreversion
+Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\launcher_portable.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\YOLO智能检测系统\build\dist\YOLO-Detection\version.json"; DestDir: "{app}"; Flags: ignoreversion
 ; 更新助手用 dontcopy 只解压到 {tmp}，不残留到安装目录（PrepareToInstall 阶段就能用）。
 ; 它是固定通道、每次都随包，不参与上面的改动扫描。

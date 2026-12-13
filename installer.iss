@@ -25,7 +25,7 @@ WizardImageFile=D:\YOLO智能检测系统\build\dist\YOLO-Detection\wizard.bmp
 UninstallDisplayIcon={app}\YOLO.ico
 
 [Languages]
-Name: "default"; MessagesFile: "compiler:Default.isl"
+Name: "default"; MessagesFile: "D:\YOLO智能检测系统\build\assets\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"; Flags: unchecked

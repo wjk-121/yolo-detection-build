@@ -94,6 +94,36 @@ URLS = {
     INNO_INSTALLER: "https://ghproxy.net/https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe",
 }
 
+def resolve_lang_value():
+    """算出 ISS 的 [Languages] 段里 MessagesFile 该填什么（全量包/增量包共用）。
+
+    背景：安装器界面上的文字分两类——
+      1) 我们自己写的（软件名、桌面图标、卸载选项弹窗、Navicat 勾选页、完成页提示等）
+         本来就是中文，不用管；
+      2) Inno Setup 自带的那套（Next / Install / Finish / Cancel 按钮、向导标题、
+         进度条文字、整个卸载器的提示）由语言包决定。
+
+    为什么以前的逻辑不生效：老代码去编译器的 Languages/ 目录找 ChineseSimplified.isl，
+    但实测系统装的 Inno 6（29 种语言）和随包静装的 6.7.4 都不带简体中文包，
+    所以必然找不到，一直退回英文 Default.isl——这就是安装器界面是英文的根因。
+
+    现在怎么做：中文包随构建仓携带，放在 assets/ChineseSimplified.isl（Inno 官方维护，
+    标注 6.5.0+，兼容本项目的 6.7.4）。这里用绝对路径直接指向它——Inno 的
+    MessagesFile 支持绝对路径，这样既不依赖编译器目录里有没有中文，也不用往
+    Program Files 写文件（那需要管理员权限）。跟本脚本生成的 ISS 里其他绝对路径
+    （SetupIconFile、OutputDir 等）是同一种写法，风格一致。
+
+    容错：万一语言包被误删，退回英文 Default.isl，保证打包不中断——只是界面
+    变回英文，不影响安装器功能。
+    """
+    zh_lang = os.path.join(ASSETS_DIR, "ChineseSimplified.isl")
+    if os.path.isfile(zh_lang):
+        log("[语言包] 使用随仓简体中文包：%s" % zh_lang)
+        return zh_lang
+    log("[语言包] 警告：未找到 %s，安装器界面将退回英文 Default.isl" % zh_lang)
+    return "compiler:Default.isl"
+
+
 ISS_TEMPLATE = r"""; 由 build_portable.py 自动生成，请勿手工编辑（改模板请改脚本）
 [Setup]
 AppId={{B6F2A1D4-9C3E-4F81-A5D7-2E0C8B41F6A3}
@@ -1695,9 +1725,8 @@ def step_installer(version=DEFAULT_VERSION):
     if not os.path.isfile(ISCC):
         raise RuntimeError("Inno Setup 静默安装失败，找不到 ISCC.exe")
 
-    lang = os.path.join(os.path.dirname(ISCC), "Languages", "ChineseSimplified.isl")
-    lang_value = ("compiler:Languages\\ChineseSimplified.isl" if os.path.isfile(lang)
-                  else "compiler:Default.isl")
+    # 语言包：统一走公共函数解析（随仓中文包优先，丢失则退回英文，详见函数注释）
+    lang_value = resolve_lang_value()
     iss = (ISS_TEMPLATE
            .replace("@@STAGE@@", STAGE_DIR)
            .replace("@@DIST@@", DIST_DIR)
@@ -1809,9 +1838,8 @@ def step_update_installer(version=DEFAULT_VERSION):
     for line in delete_lines:
         log("      - " + line)
 
-    lang = os.path.join(os.path.dirname(ISCC), "Languages", "ChineseSimplified.isl")
-    lang_value = ("compiler:Languages\\ChineseSimplified.isl" if os.path.isfile(lang)
-                  else "compiler:Default.isl")
+    # 语言包：统一走公共函数解析（随仓中文包优先，丢失则退回英文，详见函数注释）
+    lang_value = resolve_lang_value()
     iss = (UPDATE_ISS_TEMPLATE
            # 注意顺序：先把清单行注入模板，再统一替换 @@STAGE@@。
            # 因为 inno_files_lines() 生成的 Source 行里也带 @@STAGE@@，
