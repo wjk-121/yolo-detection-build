@@ -14,10 +14,18 @@
 都不在清单里；只要这些文件还在，app/ data/ runtime/ 三个目录就不会被删，
 卸载后会留下一个看起来「没卸干净」的空壳。
 
+退出码（给卸载器判断用）：
+  0 = 清理正常；
+  2 = 便携数据库没停干净，可能有文件残留，卸载器会在完成页弹告警。
+      只写日志不够——日志在系统临时目录，用户根本不会去看。
+
 安全边界：
   * 只处理 --root（默认本脚本所在目录）之内的运行期文件；
   * 停便携 MySQL 只用保存的凭据对 >=3307 的本包端口发 SQL SHUTDOWN，
     绝不按 PID 强杀 mysqld，绝不触碰 3306 等系统端口；
+    停不下来时放宽端口范围重试一次，仍然只用凭据软停，不强杀；
+  * 停后端优先用 instance.json 的 PID；万一该文件还没落盘（启动器是
+    「先起后端再写文件」），按命令行特征兜底找本包后端，认不全就不动；
   * ProgramData 下默认只删本安装路径对应的 md5 目录，或 junction 目标
     已消失的孤儿目录，避免误伤同机其它安装实例；--all-tags 才全删。
 """
@@ -35,6 +43,18 @@ import time
 CREATE_NO_WINDOW = 0x08000000
 REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
 _LOG = os.path.join(tempfile.gettempdir(), "yolo_uninstall_cleanup.log")
+
+# 退出码约定：0=正常；2=服务没停干净（数据库端口还活着）。
+# 卸载器的 Pascal 代码靠这个码决定要不要在「卸载完成」页弹告警，
+# 不能只写日志——日志在系统临时目录里，用户根本不会去看。
+EXIT_STOP_FAILED = 2
+
+# 停库重试参数。第一轮只扫 instance.json 记的端口和默认起始端口往后 10 个；
+# 失败后再把扫描范围放宽到 30 个端口（客户改过 DB_PORT_START 也能覆盖到），
+# 仍然只用保存的 root 密码发 SQL SHUTDOWN，绝不按 PID 强杀 mysqld。
+RETRY_PORT_SPAN = 30
+WAIT_FIRST_SEC = 12
+WAIT_RETRY_SEC = 10
 
 
 def log(msg):
@@ -145,25 +165,55 @@ def shutdown_mysql(port, password):
         return False
 
 
-def stop_services(root, data_dir):
-    info = read_instance(data_dir)
+def find_backend_pids(root):
+    """⑤ 时序兜底：instance.json 没写成功时，按命令行特征找本包后端进程。
 
-    # 1) 后端 python 进程：只杀 instance.json 记录且确认是 python.exe 的 PID
-    pid = info.get("backend_pid")
-    if pid and pid_is_python(pid):
+    启动器的顺序是「先起后端、再写 instance.json」。中间有零点几秒窗口，
+    恰好这时候强关窗口或卸载，文件里就没有 backend_pid，清理脚本会跳过停后端。
+    这里用 PowerShell 把 python.exe 的命令行全拉出来，只有命令行里同时出现
+    本包的 runtime\\python.exe 和 entry.pyc 才认，匹配不到就返回空列表——
+    绝不会凭「进程名叫 python」就乱杀别人的程序。
+
+    注意：后端是用 cwd=app\\backend 启动的，命令行里只有 "entry.pyc" 这个相对
+    文件名，并不包含后端目录本身，所以匹配本包内嵌 python 的完整路径才准。
+    """
+    runtime_py = os.path.normcase(os.path.abspath(
+        os.path.join(root, "runtime", "python.exe")))
+    # 外层用 PowerShell 单引号包筛选条件，里面的 "python.exe" 双引号才是字面量；
+    # 输出用 tab 分隔 PID 和命令行，Python 这边按 \t 拆，命令行里有空格也不怕。
+    ps = ("Get-CimInstance Win32_Process -Filter 'Name=\"python.exe\"' | "
+          "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, text=True, errors="replace", timeout=12,
+            creationflags=CREATE_NO_WINDOW)
+    except Exception as e:
+        log("扫描后端进程失败（跳过命令行兜底）：%s" % e)
+        return []
+    pids = []
+    for line in (r.stdout or "").splitlines():
+        if "\t" not in line:
+            continue
+        pid_s, cmd = line.split("\t", 1)
+        cmd_norm = os.path.normcase(cmd)
+        if runtime_py not in cmd_norm or "entry.pyc" not in cmd_norm:
+            continue
         try:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL,
-                           creationflags=CREATE_NO_WINDOW, timeout=15)
-            log("已停止后端进程 PID=%s" % pid)
-        except Exception as e:
-            log("停止后端失败：%s" % e)
-    elif pid:
-        log("跳过 PID=%s（进程已退出或不是 python.exe）" % pid)
+            pids.append(int(pid_s.strip()))
+        except ValueError:
+            pass
+    if pids:
+        log("命令行兜底找到本包后端 PID：%s" % pids)
+    return pids
 
-    # 2) 便携 MySQL：只对 >=3307 的本包端口发 SHUTDOWN，绝不碰 3306
-    password = read_text(os.path.join(data_dir, "db_credential.txt"))
+
+def candidate_mysql_ports(root, info, span):
+    """收集本包可能用到的数据库端口，只保留当前真在监听的。
+
+    取值口径：instance.json 里记录的实际端口优先，再补 config.env 起始端口
+    往后 span 个。只对 3307 及以上的端口动手，3306 等系统端口永远不碰。
+    """
     ports = []
     if info.get("db_mode") == "bundled" and info.get("db_port"):
         try:
@@ -171,24 +221,90 @@ def stop_services(root, data_dir):
         except (TypeError, ValueError):
             pass
     start = max(3307, config_port_start(root))
-    for p in range(start, start + 10):
+    for p in range(start, start + span):
         if p not in ports:
             ports.append(p)
-    ports = [p for p in ports if 3307 <= p <= 65535 and port_in_use(p)]
-    if not ports:
-        log("3307+ 无监听端口，无需停库")
-        return
-    log("检测到本包端口候选：%s" % ports)
-    for p in ports:
-        shutdown_mysql(p, password)
-    deadline = time.time() + 12
+    return [p for p in ports if 3307 <= p <= 65535 and port_in_use(p)]
+
+
+def wait_ports_release(ports, timeout):
+    """等端口自己关闭，返回等timeout秒后还活着的端口列表。
+
+    正常 SHUTDOWN 发出去后 mysqld 要刷盘、关连接，不是瞬间就没，
+    所以这里每 0.5 秒查一遍，全关了就立刻返回，不用干等满超时。
+    """
+    deadline = time.time() + timeout
     while time.time() < deadline:
         alive = [p for p in ports if port_in_use(p)]
         if not alive:
-            log("便携数据库已全部停止")
-            return
+            return []
         time.sleep(0.5)
-    log("[警告] 仍有端口未释放：%s（卸载器可能无法删除对应文件）" % alive)
+    return [p for p in ports if port_in_use(p)]
+
+
+def stop_services(root, data_dir):
+    """停掉后端和便携数据库，返回停不干净的端口列表（空列表=都停掉了）。
+
+    安全红线不变：数据库只发 SQL SHUTDOWN，永远不会按 PID 去强杀 mysqld，
+    也绝不碰 3306。所谓「重试」只是把端口扫描范围放宽、再发一次 SHUTDOWN，
+    仍然是密码对才停得掉的软停法，不会误伤别的实例。
+    """
+    info = read_instance(data_dir)
+
+    # ---- 区块 1：停后端 python 进程 ---------------------------------------
+    # 正常情况杀 instance.json 记的那个 PID；杀之前核对进程名，防止 PID 被
+    # 系统回收给别的程序后误伤。⑤ 的兜底：这个文件里没可用 PID 时，
+    # 再按命令行特征找一次本包后端，避免「后端起来但文件还没写」的窗口漏网。
+    killed = set()
+    pid = info.get("backend_pid")
+    targets = []
+    if pid and pid_is_python(pid):
+        targets.append(int(pid))
+    elif pid:
+        log("跳过 PID=%s（进程已退出或不是 python.exe）" % pid)
+    if not targets:
+        targets = [p for p in find_backend_pids(root) if pid_is_python(p)]
+    for target in targets:
+        if target in killed:
+            continue
+        try:
+            subprocess.run(["taskkill", "/PID", str(target), "/T", "/F"],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL,
+                           creationflags=CREATE_NO_WINDOW, timeout=15)
+            log("已停止后端进程 PID=%s" % target)
+            killed.add(target)
+        except Exception as e:
+            log("停止后端失败 PID=%s：%s" % (target, e))
+
+    # ---- 区块 2：停便携 MySQL（第一轮 + 失败重试一轮） --------------------
+    password = read_text(os.path.join(data_dir, "db_credential.txt"))
+    ports = candidate_mysql_ports(root, info, 10)
+    if not ports:
+        log("3307+ 无监听端口，无需停库")
+        return []
+    log("检测到本包端口候选（第一轮）：%s" % ports)
+    for p in ports:
+        shutdown_mysql(p, password)
+    alive = wait_ports_release(ports, WAIT_FIRST_SEC)
+    if not alive:
+        log("便携数据库已全部停止")
+        return []
+
+    # 第一轮没停干净：放宽端口范围再试一次。客户改过 DB_PORT_START、
+    # 或 instance.json 里的 db_port 过期时，第一轮可能压根没扫到真端口。
+    log("[重试] 第一轮停库未成功，仍监听：%s；放宽端口范围再试一次" % alive)
+    retry_ports = candidate_mysql_ports(root, info, RETRY_PORT_SPAN)
+    for p in retry_ports:
+        shutdown_mysql(p, password)
+    alive = wait_ports_release(retry_ports, WAIT_RETRY_SEC)
+    if not alive:
+        log("[重试] 便携数据库已全部停止")
+        return []
+
+    # 两轮都失败：如实返回，让 main() 用退出码 2 告诉卸载器弹告警。
+    log("[警告] 重试后仍有端口未释放：%s（卸载器可能无法删除对应文件）" % alive)
+    return alive
 
 
 def is_reparse(path):
@@ -425,8 +541,14 @@ def main():
     if not os.path.isdir(root):
         log("[错误] root 不存在，跳过")
         return 0
+
+    # 停库结果先存着：后面的清理照常做（能删多少删多少），但最后要用退出码
+    # 把「没停干净」这件事传给卸载器，让它在完成页弹窗，不能静默当成成功。
+    alive_ports = []
+    stop_ok = False
     try:
-        stop_services(root, data_dir)
+        alive_ports = stop_services(root, data_dir)
+        stop_ok = True   # 停库这一步走完了（返回空列表才算真停干净）
         clean_pycache(root)
         clean_logs(root, data_dir)
         if purge:
@@ -440,6 +562,13 @@ def main():
     except Exception as e:
         import traceback
         log("[异常] %s\n%s" % (e, traceback.format_exc()))
+
+    # 停库没走完（抛异常）或端口还活着，都按「没停干净」处理，别静默当成功。
+    if (not stop_ok) or alive_ports:
+        detail = ("仍在监听端口 %s" % alive_ports) if alive_ports else "停库过程出错"
+        log("[告警] 便携数据库未停止（%s）；卸载后 data\\mysql 等文件可能残留，"
+            "请手动结束对应 mysqld 进程后删除残留目录。" % detail)
+        return EXIT_STOP_FAILED
     return 0
 
 

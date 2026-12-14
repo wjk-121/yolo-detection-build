@@ -124,6 +124,24 @@ def resolve_lang_value():
     return "compiler:Default.isl"
 
 
+def extract_uninstall_code():
+    """从全量包 ISS 模板里原样抠出「卸载相关」的 Pascal 代码，给增量包复用。
+
+    为什么需要它（2026-12-14 隔离实测确认）：
+      Inno 在追加卸载记录时，unins000.exe 里的自定义 [Code] 来自【最后一次安装】
+      的包。增量包如果不带卸载代码，全量包那套「清运行期文件 + 保留/清除数据弹窗
+      + 停库失败告警」会被悄悄顶掉——用户照样觉得卸不干净。
+    做法：
+      不复制粘贴第二份，按注释标记从全量包模板里截取，保证单一真源。
+      以后改卸载逻辑只改全量包那一处，两个包自动永远一致。
+    """
+    start_mark = "// ---------------------------------------------------------------------------\n// 卸载前先弹「保留 / 清除数据」单选"
+    end_mark = "// ---------------------------------------------------------------------------\n// 安装向导新增一页「可选组件」"
+    start = ISS_TEMPLATE.index(start_mark)
+    end = ISS_TEMPLATE.index(end_mark, start)
+    return ISS_TEMPLATE[start:end]
+
+
 ISS_TEMPLATE = r"""; 由 build_portable.py 自动生成，请勿手工编辑（改模板请改脚本）
 [Setup]
 AppId={{B6F2A1D4-9C3E-4F81-A5D7-2E0C8B41F6A3}
@@ -167,6 +185,11 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Type: files; Name: "{app}\app\backend\*.py"
 Type: files; Name: "{app}\app\backend\*.pyc"
 Type: files; Name: "{app}\app\backend\*.pyd"
+; 清掉旧版增量包遗留的第二个卸载器。旧增量包固定用另一个 AppId，只会生成
+; unins001（再装同 AppId 的增量是追加，不会冒出 002）；现在 AppId 统一了，
+; 只留 unins000。残留的 unins001 留着用户会点错、卸不干净。绝不删 unins000。
+Type: files; Name: "{app}\unins001.exe"
+Type: files; Name: "{app}\unins001.dat"
 
 [Files]
 ; data\ 与 config.env 单独处理：升级时绝不覆盖用户数据与自定义配置
@@ -240,6 +263,9 @@ var
   RadioPurge: TRadioButton;
   NavicatPage: TInputOptionWizardPage;
   RemoveNavicat: Boolean;
+  // 清理脚本说「数据库没停干净」时置 True，带到卸载完成页弹告警。
+  // 必须放全局变量：usUninstall 和 usDone 是两次独立回调，局部变量传不过去。
+  StopFailed: Boolean;
 
 function AskPurgeChoice: Boolean;
 var
@@ -373,6 +399,7 @@ begin
   Result := True;
   PurgeData := False;
   UninstallCancelled := False;
+  StopFailed := False;
   // 静默卸载不弹窗：默认仍随主程序一起卸载「随本平台安装」的 Navicat，
   // 否则 {app}\Navicat-Premium-Lite 不在卸载清单里，会让整个 {app} 删不掉。
   RemoveNavicat := DirExists(ExpandConstant('{app}\Navicat-Premium-Lite'));
@@ -400,12 +427,25 @@ begin
         Params := Params + ' --purge';
       if RemoveNavicat then
         Params := Params + ' --uninstall-navicat';
-      Exec(Py, Params, ExpandConstant('{app}'), SW_HIDE,
-           ewWaitUntilTerminated, ResultCode);
+      // 清理脚本退出码 2 = 停库没成功；脚本压根没跑起来也按失败算。
+      // 这个标志要带到 usDone 才能弹窗，局部变量的生命周期不够用。
+      if not Exec(Py, Params, ExpandConstant('{app}'), SW_HIDE,
+                  ewWaitUntilTerminated, ResultCode) then
+        StopFailed := True
+      else
+        StopFailed := (ResultCode = 2);
     end;
   end
   else if CurUninstallStep = usDone then
   begin
+    // 停库失败一定要让用户看见：日志写在系统临时目录，用户不会去翻。
+    // 静默卸载（/VERYSILENT）不弹窗，但清理脚本日志仍然留痕。
+    if StopFailed and (not UninstallSilent) then
+      MsgBox('警告：便携数据库未能停止，可能有文件残留。' + #13#10 + #13#10 +
+             '安装目录下的 data\mysql 等文件可能删不掉，导致卸载不干净。' + #13#10 +
+             '请先手动结束对应的 mysqld 进程，再删除残留目录。' + #13#10 + #13#10 +
+             '详情见系统临时目录下的 yolo_uninstall_cleanup.log。',
+             mbError, MB_OK);
     if (not PurgeData) and (not UninstallSilent) then
       MsgBox('卸载完成。' + #13#10 + #13#10 +
              '运行数据已保留在：' + #13#10 +
@@ -502,13 +542,20 @@ end;
 
 # ---- 增量更新包 Inno 模板 ---------------------------------------------------
 # 和全量包共用一套安装器，但有三处根本区别：
-#   1. AppId 用【另一个 GUID】：否则 Inno 会把它当同一个程序，覆盖全量包的卸载
-#      注册信息；增量包自己不注册卸载器（CreateUninstallRegKey=no），避免
-#      「程序和功能」里多出一条、或把全量包的卸载入口顶掉。
+#   1. AppId 与全量包【同一个 GUID】（2026-12-14 修正）：Inno 只有在 AppId 相同
+#      时才会把本次文件追加进已有的 unins000.dat。以前用另一个 GUID，Inno 判定
+#      是"另一个程序"，就另起一个 unins001.exe，两个卸载器各管各的账、谁都卸不干净。
+#      仍保留 CreateUninstallRegKey=no，不写"程序和功能"、不顶掉全量包卸载入口。
 #   2. DefaultDirName 用 {code:GetInstallDir} 自动跟随【已装全量包的真实目录】：
 #      从注册表读全量包 AppId 的 InstallLocation。用户改过安装目录也能找对。
 #   3. [Files] 只覆盖「前端 + 后端 .pyd/.pyc」，不碰 runtime / data / config.env。
 #      体积小（几 MB）、装完不丢数据、不重新注册任何东西。
+#
+# 关键坑（2026-12-14 实测）：Inno 追加卸载记录时，unins000.exe 里的自定义
+# [Code] 来自【最后一次安装】的包。所以增量包必须带上和全量包一样的卸载代码，
+# 否则我们那套"清运行期文件 + 保留/清除数据弹窗 + 停库失败告警"会被悄悄顶掉。
+# 办法：@@UNINSTALL_CODE@@ 占位符，生成时从全量包模板里原样抠出同一段代码注入，
+# 单一真源，以后改卸载逻辑只改全量包那一处，两个包永远同步。
 #
 # 安装时序（2026-12-11 改为两个钩子，不再自动重启）：
 #   PrepareToInstall → 调 update_helper.py --check-busy：忙就中止安装
@@ -519,7 +566,9 @@ end;
 #                     且用户看不到启动日志；交给用户点 启动.bat 体验一致、可看日志。
 UPDATE_ISS_TEMPLATE = r"""; 增量更新包配置，由 build_portable.py --step update 自动生成，请勿手工编辑
 [Setup]
-AppId={{9E4C7A21-5B8D-4E36-A1F0-7D2C6B9E4F15}
+; 必须和全量包同一个 AppId，Inno 才会把新增/覆盖的文件追加进 unins000.dat，
+; 全程只用一个卸载器（实测：AppId 不同会另生成 unins001.exe，两个都卸不干净）
+AppId={{B6F2A1D4-9C3E-4F81-A5D7-2E0C8B41F6A3}
 AppName=YOLO 智能检测平台 · 增量更新
 AppVersion=@@VERSION@@
 AppVerName=YOLO 智能检测平台 增量更新 @@VERSION@@
@@ -538,6 +587,9 @@ WizardStyle=modern
 ; 增量包不注册卸载器、不进「程序和功能」，卸载入口仍归全量包所有
 CreateUninstallRegKey=no
 UpdateUninstallLogAppName=no
+; 显式声明追加模式（默认值也是 append，写出来防止以后被改默认值坑到）：
+; 同 AppId + 同目录时 Inno 把本次文件追加进 unins000.dat，不再另造卸载器。
+UninstallLogMode=append
 ; 复用全量包品牌图标（母版里有）
 SetupIconFile=@@STAGE@@\setup.ico
 WizardImageFile=@@STAGE@@\wizard.bmp
@@ -563,11 +615,23 @@ ClickFinish=点击「完成」退出安装程序
 Source: "@@UPDATE_HELPER@@"; Flags: dontcopy
 
 [InstallDelete]
+; 清掉旧版增量包遗留的第二个卸载器（旧 AppId 时代生成 unins001）。
+; 现在 AppId 已与全量包统一，只留 unins000 一个卸载器；绝不删 000。
+; InstallDelete 在文件复制前执行，本包的新卸载器最后才生成，不会误删。
+Type: files; Name: "{app}\unins001.exe"
+Type: files; Name: "{app}\unins001.dat"
 ; 本次「基线里有、现在已删除」的文件，安装时从客户机删掉。目录级删除同样经过白名单校验，
 ; 绝不可能命中 runtime/、data/、config.env 或客户上传文件（见 update_manifest.py 安全边界）。
 @@UPDATE_DELETES@@
 
 [Code]
+// ---------------------------------------------------------------------------
+// 以下这段由 build_portable.py 在生成时从全量包模板原样注入（占位符注入）。
+// 原因：Inno 追加卸载记录后，unins000.exe 里的自定义代码来自最后一次安装的包。
+// 增量包必须带同一套卸载逻辑，否则全量包的清理/弹窗/告警会被静默替换掉。
+// ---------------------------------------------------------------------------
+@@UNINSTALL_CODE@@
+
 // 全量包的 AppId（去掉外层花括号后的字面量），用于读它的安装目录
 const
   FullAppId = '{B6F2A1D4-9C3E-4F81-A5D7-2E0C8B41F6A3}';
@@ -1840,7 +1904,13 @@ def step_update_installer(version=DEFAULT_VERSION):
 
     # 语言包：统一走公共函数解析（随仓中文包优先，丢失则退回英文，详见函数注释）
     lang_value = resolve_lang_value()
+
+    # 卸载代码公共块：从全量包模板里原样抠出来注入增量包。
+    # 不复制粘贴、不单独维护第二份——以后改卸载逻辑只改全量包那一处，
+    # 两个包自动保持一模一样，避免增量包把全量包的卸载器代码顶掉。
+    uninstall_code = extract_uninstall_code()
     iss = (UPDATE_ISS_TEMPLATE
+           .replace("@@UNINSTALL_CODE@@", uninstall_code)
            # 注意顺序：先把清单行注入模板，再统一替换 @@STAGE@@。
            # 因为 inno_files_lines() 生成的 Source 行里也带 @@STAGE@@，
            # 若先替换模板再注入，清单行里的 @@STAGE@@ 会残留导致 ISCC 编译失败。
