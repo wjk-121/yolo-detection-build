@@ -538,7 +538,7 @@ def _build_env_fallback(root, db_port, web_port, secret, db_password):
     env["YOLO_DB_NAME"] = "yolo_console"
     env["YOLO_PORT"] = str(web_port)
     env["YOLO_SECRET"] = secret
-    env["YOLO_ADMIN_PHONE"] = ""
+    # 不再传 YOLO_ADMIN_PHONE（2026-12-16）：出厂无默认账号，超管由前端初始化页创建。
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     return env

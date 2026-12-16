@@ -14,9 +14,9 @@
   4. 通过 YOLO_DB_* / YOLO_PORT / YOLO_SECRET 环境变量把配置注入后端，
      backend/config.py 原生支持，业务代码零改动。
   5. 单实例锁、健康检查、优雅关停（SHUTDOWN 而非强杀 mysqld）。
-  6. config.env 的 ADMIN_PHONE 经 YOLO_ADMIN_PHONE 注入后端，由后端 init_admin()
-     在创建/补写管理员时写入手机号；本脚本的 apply_admin_phone() 仅作为冗余安全网。
-     （仅当 phone 为空时写，不覆盖用户后来在页面上改过的号码）。
+  6. 出厂不预置任何账号/手机号（2026-12-16 改）：首次启动由前端引导用户自己
+     填手机号+密码创建唯一超级管理员（role=owner）。本脚本不再注入 ADMIN_PHONE、
+     也不再补写手机号；后端 config.ADMIN_PHONE 已停用，默认值为空。
   7. config.env 的 DEFAULT_MODEL 会在**后端启动之前**预置为当前模型
      （仅在 models 表没有任何 is_current=1 时写，躲开业务代码按字典序
       选中 yolo26m-pose.pt 姿态模型的默认行为，详见 bootstrap_defaults.py）。
@@ -76,7 +76,7 @@ DEFAULTS = {
     "DB_PORT_START": "3307",    # 便携实例起始端口，绝不占用 3306
     "WEB_PORT": "5000",
     "OPEN_BROWSER": "1",
-    "ADMIN_PHONE": "",      # 留空 = 不预置；在 config.env 里填 11 位手机号
+    # 出厂不再预置管理员手机号：超管由前端初始化页创建（2026-12-16 起）。
     "DEFAULT_MODEL": "yolo26n.pt",  # 发布包唯一预装权重；留空 = 沿用业务代码默认
 }
 
@@ -587,9 +587,7 @@ def build_env(cfg, db_port, web_port, secret, db_password):
     env["YOLO_DB_NAME"] = DB_NAME
     env["YOLO_PORT"] = str(web_port)
     env["YOLO_SECRET"] = secret
-    # 把 config.env 的 ADMIN_PHONE 注入后端，使后端 config.ADMIN_PHONE 与 config.env 一致；
-    # 后端 init_admin() 据此在创建/补写管理员手机号时使用正确的值（含部署时改过的号码）。
-    env["YOLO_ADMIN_PHONE"] = cfg.get("ADMIN_PHONE", "")
+    # 不再注入 YOLO_ADMIN_PHONE（2026-12-16）：出厂无默认账号，超管由前端初始化页创建。
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     return env
@@ -615,59 +613,6 @@ def start_backend(env, console_log):
 
     threading.Thread(target=pump, daemon=True).start()
     return proc
-
-
-def apply_admin_phone(cfg, db_port, db_password):
-    """后端初始化完成后，把 config.env 的 ADMIN_PHONE 补写给管理员（幂等）。
-
-    必须在 Flask 端口就绪之后调用：users 表和 admin 行都是 app.py 的
-    init_db() / init_admin() 建的，提前写会报表不存在。
-    只在 phone 为空时写入，绝不覆盖用户后来在页面上改过的号码；
-    手机号是验证码登录 / 找回密码的凭据，且有 UNIQUE 约束，因此冲突要单独提示。
-    任何失败都只记录、不阻断服务启动。
-    """
-    phone = (cfg.get("ADMIN_PHONE") or "").strip()
-    if not phone:
-        return "未配置 ADMIN_PHONE，跳过"
-    if len(phone) != 11 or not phone.isdigit() or not phone.startswith("1"):
-        return "[警告] ADMIN_PHONE 不是 11 位手机号（%s），已跳过" % phone
-    external = cfg["DB_MODE"] == "external"
-    host = cfg["DB_HOST"] if external else "127.0.0.1"
-    user = cfg["DB_USER"] if external else "root"
-    password = cfg["DB_PASSWORD"] if external else db_password
-    import pymysql
-    last = ""
-    for _ in range(6):
-        conn = None
-        try:
-            conn = pymysql.connect(host=host, port=int(db_port), user=user,
-                                   password=password, database=DB_NAME,
-                                   charset="utf8mb4", connect_timeout=3)
-            with conn.cursor() as cur:
-                cur.execute("SELECT id, phone FROM users "
-                            "WHERE role='admin' ORDER BY id LIMIT 1")
-                row = cur.fetchone()
-                if not row:
-                    raise RuntimeError("管理员账号尚未创建")
-                cur.execute("UPDATE users SET phone=%s "
-                            "WHERE id=%s AND (phone IS NULL OR phone='')",
-                            (phone, row[0]))
-                conn.commit()
-                if cur.rowcount:
-                    return "已预置 %s（users.id=%s）" % (phone, row[0])
-                return "已有手机号 %s，保持原值不覆盖" % (row[1] or "空")
-        except Exception as e:  # noqa: BLE001 - 不能让配置写入拖垮服务启动
-            if e.args and e.args[0] == 1062:
-                return "[警告] 手机号 %s 已被其它账号占用，未写入" % phone
-            last = str(e)
-            time.sleep(1)
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-    return "[警告] 写入失败：%s" % last
 
 
 def apply_default_model(cfg, env):
@@ -874,7 +819,7 @@ def main():
         ui.ok("关键文件齐全。")
         ui.kv("内嵌 Python", RUNTIME_PY)
         ui.kv("数据库模式", cfg["DB_MODE"])
-        ui.kv("管理员手机号", cfg.get("ADMIN_PHONE") or "(未配置)")
+        # 管理员账号改为首次启动前端初始化，不再显示出厂手机号（2026-12-16）。
         ui.kv("默认推理模型", cfg.get("DEFAULT_MODEL") or "(未配置)")
         return 0
 
@@ -972,9 +917,8 @@ def main():
             ui.addresses(
                 "http://127.0.0.1:%d/" % web_port,
                 "http://%s:%d/" % (lan_ip, web_port) if lan_ip else "未检测到局域网 IP",
-                # 此时 app.py 已完成 init_db() / init_admin()，users 表和 admin 行都在
-                [("管理员手机号", apply_admin_phone(cfg, db_port, db_password)),
-                 ("系统内核号", ver["system_version"]),
+                # 出厂无默认管理员：首次启动由前端引导建超管，这里不再补写手机号。
+                [("系统内核号", ver["system_version"]),
                  ("安装包版本", ver["installer_version"]),
                  ("结束方式", "Ctrl+C")],
             )

@@ -12,9 +12,10 @@ reset_dev_db.py — 一键清理「开发机」系统 3306 的 yolo_console 测�
 
 同时清理「跟着库一起失效的磁盘文件」
 ------------------------------------
-检测原图/原视频/框数据、反馈图、训练输出与训练报告，都是靠数据库记录才能被页面找到的。
-库一删，这些文件立刻变成孤儿（页面看不见、却还占着磁盘），只能等下次启动的
-「开机孤儿回收」慢慢补删。所以本脚本在删库之后会把它们一并清空——**一次重置 = 库和
+检测原图/原视频/框数据、反馈图、用户头像、训练输出与训练报告，都是靠数据库记录
+才能被页面找到的。库一删，这些文件立刻变成孤儿（页面看不见、却还占着磁盘），
+只能等下次启动的「开机孤儿回收」慢慢补删；头像更特殊——开机回收压根不扫 avatars
+目录，不清就永远留着。所以本脚本在删库之后会把它们一并清空——**一次重置 = 库和
 文件一起回到干净态**，不用再等开机回收。想保留文件请加 --keep-files。
 
 ⚠ 重要区分
@@ -30,7 +31,7 @@ reset_dev_db.py — 一键清理「开发机」系统 3306 的 yolo_console 测�
 - DROP DATABASE 是破坏性操作，默认**只打印将要做什么、并不真正执行**；必须显式传
   --yes 才会真删。预演会同时列出将被清理的文件数量与占用空间。
 - 文件清理只发生在下列固定目录内部（不会碰 models_lib / pretrained_models / datasets）：
-  backend/uploads/{images,videos,boxes,tmp,feedback}、runs/、reports/。
+  backend/uploads/{images,videos,boxes,tmp,feedback,avatars}、runs/、reports/。
 - 库名做白名单校验（只允许 [A-Za-z0-9_]），杜绝 SQL 标识符注入。
 
 用法
@@ -63,12 +64,20 @@ PY_CANDIDATES = [
 
 # 与数据库记录一一对应的运行期产物（删库后没有任何记录再引用它们）。
 # 只清目录内容、保留目录本身；models_lib / pretrained_models / datasets 绝不在此列。
+#
+# 【头像为什么必须在这里】
+# 头像文件是 u{用户id}.png/jpeg，路径记在 users.avatar_url 里。库一删，
+# avatar_url 全部消失，头像文件就成孤儿了。而后端「开机孤儿回收」只扫
+# images/videos/boxes/feedback，不扫 avatars，所以这些头像靠后端永远清不掉。
+# 正常删号会走 _purge_user_private_data() 顺手删头像，但清库脚本是直接 DROP
+# DATABASE，根本不走删号逻辑，所以必须在这里显式把 avatars 一起清掉。
 FILE_TARGETS = [
     ("检测原图", os.path.join(BACKEND_DIR, "uploads", "images")),
     ("检测原视频", os.path.join(BACKEND_DIR, "uploads", "videos")),
     ("框数据", os.path.join(BACKEND_DIR, "uploads", "boxes")),
     ("下载临时产物", os.path.join(BACKEND_DIR, "uploads", "tmp")),
     ("反馈截图", os.path.join(BACKEND_DIR, "uploads", "feedback")),
+    ("用户头像", os.path.join(BACKEND_DIR, "uploads", "avatars")),
     ("训练输出", os.path.join(PROJECT_DIR, "runs")),
     ("训练报告", os.path.join(PROJECT_DIR, "reports")),
 ]
@@ -322,7 +331,8 @@ def main():
     print("")
     print("[完成] 开发机 3306 的 %s 已回到干净初始态（自增归零、孤儿文件已清）。" % args.db)
     print("[提示] 下次启动 yolo-detection-console/启动后端.bat 时，")
-    print("        init_admin() 与 init_models_db() 会自动补回 admin 与默认模型（config.DEFAULT_MODEL）。")
+    print("        init_models_db() 会自动补回默认模型（config.DEFAULT_MODEL）；")
+    print("        管理员账号不再自动创建，首次打开网页时按初始化页提示自己填写手机号和密码。")
     print("        若后端此刻还开着，请先关掉再重启 —— 它手里的连接指向已删除的旧库。")
     print("        客户端/打包库不受影响；若只想清库保留文件，用 --keep-files。")
 

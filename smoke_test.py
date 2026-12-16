@@ -102,7 +102,7 @@ def main():
         web_port, db_port = info["web_port"], info["db_port"]
         print("[就绪] Web=%s  便携数据库=%s（模式 %s）" % (web_port, db_port, info["db_mode"]))
         for line in read_log().splitlines():
-            if "默认模型" in line or "管理员手机号" in line:
+            if "默认模型" in line or "超级管理员" in line or "初始化" in line:
                 print("[启动器] " + line.strip())
 
         try:
@@ -135,13 +135,11 @@ def main():
             "    cur.execute('SHOW TABLES'); tables=[r[0] for r in cur.fetchall()]\n"
             "    cur.execute('SELECT COUNT(*) FROM models WHERE is_current=1'); cc=cur.fetchone()[0]\n"
             "    cur.execute('SELECT file_name FROM models WHERE is_current=1'); cm=cur.fetchone()\n"
-            "    admin=None\n"
-            "    for _ in range(40):\n"
-            "      with conn.cursor() as c2:\n"
-            "        c2.execute('SELECT username,phone,user_code FROM users ORDER BY id LIMIT 1'); admin=c2.fetchone()\n"
-            "      if admin and (admin[1] or ''): break\n"
-            "      time.sleep(1)\n"
-            "  print(json.dumps({'tables':tables,'cc':cc,'cm':cm[0] if cm else None,'admin':list(admin) if admin else None},ensure_ascii=False))\n"
+            "    # 新方案（2026-12-16）：出厂空库，不预置任何管理员账号。\n"
+            "    # 只统计用户数和 owner 数，应为 0；超管由前端初始化页首次创建。\n"
+            "    cur.execute('SELECT COUNT(*) FROM users'); uc=cur.fetchone()[0]\n"
+            "    cur.execute(\"SELECT COUNT(*) FROM users WHERE role='owner'\"); oc=cur.fetchone()[0]\n"
+            "  print(json.dumps({'tables':tables,'cc':cc,'cm':cm[0] if cm else None,'users':uc,'owners':oc},ensure_ascii=False))\n"
             "finally:\n"
             "  conn.close()\n"
         )
@@ -154,31 +152,28 @@ def main():
         current_count = out["cc"]
         current_model = (out["cm"],) if out["cm"] is not None else None
 
-        expected_phone = ""
         expected_model = ""
         for line in original_cfg.splitlines():
             line = line.strip()
-            if line.startswith("ADMIN_PHONE="):
-                expected_phone = line.split("=", 1)[1].strip()
-            elif line.startswith("DEFAULT_MODEL="):
+            if line.startswith("DEFAULT_MODEL="):
                 expected_model = line.split("=", 1)[1].strip()
-        # 启动器是在 Web 端口就绪之后才写入手机号的，子进程内已轮询等待，避免竞态
-        admin_row = out["admin"]
-        actual_phone = (admin_row[1] if admin_row else None) or ""
-        print("[手机号] 管理员 %s 的 phone = %r（config.env 配置 %r）"
-              % (admin_row[0] if admin_row else "?", actual_phone, expected_phone))
-        if expected_phone and actual_phone != expected_phone:
-            raise RuntimeError("ADMIN_PHONE 预置失败：期望 %s，实际 %r"
-                               % (expected_phone, actual_phone))
-        # 管理员 user_code（8 位用户编号）必须在首启即写入，否则前端个人资料页
-        # 只显示「ID: 1」、用户列表显示「—」，属显示不全（2026-11-12 修复）。
-        actual_code = (admin_row[2] if admin_row else None) or ""
-        code_ok = len(actual_code) == 8 and actual_code.isdigit() and actual_code[0] != "0"
-        print("[用户编号] 管理员 %s 的 user_code = %r（8 位数字=%s）"
-              % (admin_row[0] if admin_row else "?", actual_code, code_ok))
-        if not code_ok:
-            raise RuntimeError("管理员 user_code 缺失或非法：%r（首启必须预置 8 位数字编号）"
-                               % actual_code)
+        # 新方案：出厂必须空库——users 表和 owner 数都应为 0，无任何默认账号。
+        users_count = out["users"]
+        owners_count = out["owners"]
+        print("[空库] users 表行数=%s，owner 数=%s（出厂应为 0/0）"
+              % (users_count, owners_count))
+        if users_count != 0 or owners_count != 0:
+            raise RuntimeError("出厂应为空库（users=0, owner=0），实际 users=%s owner=%s"
+                               % (users_count, owners_count))
+        # 探测接口必须告诉前端"需要初始化"，否则初始化页不会出现。
+        status, body = http_get(web_port, "/api/bootstrap/status")
+        print("[接口] GET /api/bootstrap/status -> %s %s" % (status, body[:160]))
+        try:
+            binfo = json.loads(body)
+        except Exception:
+            binfo = {}
+        if not binfo.get("ok") or not binfo.get("need_init"):
+            raise RuntimeError("首次启动 /api/bootstrap/status 应返回 need_init=true，实际：%s" % body[:200])
         print("[模型] 首次默认当前模型 = %s（config.env 配置 %r，is_current=1 共 %s 行）"
               % (current_model[0] if current_model else "无",
                  expected_model, current_count))
