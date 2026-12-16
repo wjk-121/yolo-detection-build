@@ -15,8 +15,10 @@ reset_dev_db.py — 一键清理「开发机」系统 3306 的 yolo_console 测�
 检测原图/原视频/框数据、反馈图、用户头像、训练输出与训练报告，都是靠数据库记录
 才能被页面找到的。库一删，这些文件立刻变成孤儿（页面看不见、却还占着磁盘），
 只能等下次启动的「开机孤儿回收」慢慢补删；头像更特殊——开机回收压根不扫 avatars
-目录，不清就永远留着。所以本脚本在删库之后会把它们一并清空——**一次重置 = 库和
-文件一起回到干净态**，不用再等开机回收。想保留文件请加 --keep-files。
+目录，不清就永远留着。后端日志（backend/logs）不靠数据库记录引用，但属于本次测试的
+运行痕迹，一并清掉才能让开发机彻底回到干净态。所以本脚本在删库之后会把它们一并
+清空——**一次重置 = 库和文件一起回到干净态**，不用再等开机回收。想保留文件请加
+--keep-files。
 
 ⚠ 重要区分
 ----------
@@ -31,7 +33,7 @@ reset_dev_db.py — 一键清理「开发机」系统 3306 的 yolo_console 测�
 - DROP DATABASE 是破坏性操作，默认**只打印将要做什么、并不真正执行**；必须显式传
   --yes 才会真删。预演会同时列出将被清理的文件数量与占用空间。
 - 文件清理只发生在下列固定目录内部（不会碰 models_lib / pretrained_models / datasets）：
-  backend/uploads/{images,videos,boxes,tmp,feedback,avatars}、runs/、reports/。
+  backend/uploads/{images,videos,boxes,tmp,feedback,avatars}、backend/logs/、runs/、reports/。
 - 库名做白名单校验（只允许 [A-Za-z0-9_]），杜绝 SQL 标识符注入。
 
 用法
@@ -78,6 +80,7 @@ FILE_TARGETS = [
     ("下载临时产物", os.path.join(BACKEND_DIR, "uploads", "tmp")),
     ("反馈截图", os.path.join(BACKEND_DIR, "uploads", "feedback")),
     ("用户头像", os.path.join(BACKEND_DIR, "uploads", "avatars")),
+    ("后端日志", os.path.join(BACKEND_DIR, "logs")),
     ("训练输出", os.path.join(PROJECT_DIR, "runs")),
     ("训练报告", os.path.join(PROJECT_DIR, "reports")),
 ]
