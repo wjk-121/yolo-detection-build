@@ -2,8 +2,8 @@
 [Setup]
 AppId={{B6F2A1D4-9C3E-4F81-A5D7-2E0C8B41F6A3}
 AppName=YOLO 智能检测平台
-AppVersion=1.0.15
-AppVerName=YOLO 智能检测平台 1.0.15
+AppVersion=1.0.18
+AppVerName=YOLO 智能检测平台 1.0.18
 DefaultDirName={sd}\YOLO-Detection
 DefaultGroupName=YOLO 智能检测平台
 DisableProgramGroupPage=yes
@@ -16,7 +16,7 @@ PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 UninstallDisplayName=YOLO 智能检测平台
-VersionInfoVersion=1.0.15
+VersionInfoVersion=1.0.18
 ; 安装包 exe 用专属图标（蓝底 + 白色安装箭头），与安装后的启动/桌面图标
 ; （YOLO.ico：深蓝灰 + 金框 + YOLO 字标）一眼可分，避免用户点错。
 ; setup.ico 只作编译期资源，[Files] 不打包它，客户机上不会出现这个文件。
@@ -41,6 +41,11 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Type: files; Name: "{app}\app\backend\*.py"
 Type: files; Name: "{app}\app\backend\*.pyc"
 Type: files; Name: "{app}\app\backend\*.pyd"
+; 清掉旧版增量包遗留的第二个卸载器。旧增量包固定用另一个 AppId，只会生成
+; unins001（再装同 AppId 的增量是追加，不会冒出 002）；现在 AppId 统一了，
+; 只留 unins000。残留的 unins001 留着用户会点错、卸不干净。绝不删 unins000。
+Type: files; Name: "{app}\unins001.exe"
+Type: files; Name: "{app}\unins001.dat"
 
 [Files]
 ; data\ 与 config.env 单独处理：升级时绝不覆盖用户数据与自定义配置
@@ -114,6 +119,9 @@ var
   RadioPurge: TRadioButton;
   NavicatPage: TInputOptionWizardPage;
   RemoveNavicat: Boolean;
+  // 清理脚本说「数据库没停干净」时置 True，带到卸载完成页弹告警。
+  // 必须放全局变量：usUninstall 和 usDone 是两次独立回调，局部变量传不过去。
+  StopFailed: Boolean;
 
 function AskPurgeChoice: Boolean;
 var
@@ -247,6 +255,7 @@ begin
   Result := True;
   PurgeData := False;
   UninstallCancelled := False;
+  StopFailed := False;
   // 静默卸载不弹窗：默认仍随主程序一起卸载「随本平台安装」的 Navicat，
   // 否则 {app}\Navicat-Premium-Lite 不在卸载清单里，会让整个 {app} 删不掉。
   RemoveNavicat := DirExists(ExpandConstant('{app}\Navicat-Premium-Lite'));
@@ -274,12 +283,25 @@ begin
         Params := Params + ' --purge';
       if RemoveNavicat then
         Params := Params + ' --uninstall-navicat';
-      Exec(Py, Params, ExpandConstant('{app}'), SW_HIDE,
-           ewWaitUntilTerminated, ResultCode);
+      // 清理脚本退出码 2 = 停库没成功；脚本压根没跑起来也按失败算。
+      // 这个标志要带到 usDone 才能弹窗，局部变量的生命周期不够用。
+      if not Exec(Py, Params, ExpandConstant('{app}'), SW_HIDE,
+                  ewWaitUntilTerminated, ResultCode) then
+        StopFailed := True
+      else
+        StopFailed := (ResultCode = 2);
     end;
   end
   else if CurUninstallStep = usDone then
   begin
+    // 停库失败一定要让用户看见：日志写在系统临时目录，用户不会去翻。
+    // 静默卸载（/VERYSILENT）不弹窗，但清理脚本日志仍然留痕。
+    if StopFailed and (not UninstallSilent) then
+      MsgBox('警告：便携数据库未能停止，可能有文件残留。' + #13#10 + #13#10 +
+             '安装目录下的 data\mysql 等文件可能删不掉，导致卸载不干净。' + #13#10 +
+             '请先手动结束对应的 mysqld 进程，再删除残留目录。' + #13#10 + #13#10 +
+             '详情见系统临时目录下的 yolo_uninstall_cleanup.log。',
+             mbError, MB_OK);
     if (not PurgeData) and (not UninstallSilent) then
       MsgBox('卸载完成。' + #13#10 + #13#10 +
              '运行数据已保留在：' + #13#10 +
